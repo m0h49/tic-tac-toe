@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>Крестики-Нолики (NestJS API)</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #1e1e2e;
+            color: #cdd6f4;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        h1 {
+            margin-bottom: 8px;
+        }
+
+        .uuid {
+            font-size: 12px;
+            color: #a6adc8;
+            margin-bottom: 20px;
+        }
+
+        .board {
+            display: grid;
+            grid-template-columns: repeat(3, 100px);
+            grid-template-rows: repeat(3, 100px);
+            gap: 8px;
+        }
+
+        .cell {
+            background: #313244;
+            border: none;
+            border-radius: 12px;
+            font-size: 48px;
+            font-weight: bold;
+            color: #cdd6f4;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+
+        .cell:hover {
+            background: #45475a;
+        }
+
+        .cell.x {
+            color: #89b4fa;
+        }
+
+        .cell.o {
+            color: #f38ba8;
+        }
+
+        .status {
+            margin-top: 20px;
+            font-size: 18px;
+            min-height: 28px;
+            text-align: center;
+        }
+
+        .error {
+            color: #f38ba8;
+        }
+
+        .btn-reset {
+            margin-top: 16px;
+            padding: 10px 24px;
+            font-size: 16px;
+            border: none;
+            border-radius: 8px;
+            background: #a6e3a1;
+            color: #11111b;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .btn-reset:hover {
+            background: #94e2d5;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Крестики-Нолики</h1>
+    <div class="uuid" id="game-id"></div>
+    <div class="board" id="board"></div>
+    <div class="status" id="status">Твой ход (X)</div>
+    <button class="btn-reset" onclick="startNewGame()">Новая игра</button>
+
+    <script>
+        const API_URL = 'http://localhost:3000/game';
+        let gameId = '';
+        let grid = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+        let isLocked = false;
+
+        function startNewGame() {
+            gameId = crypto.randomUUID();
+            grid = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+            isLocked = false;
+            document.getElementById('game-id').textContent = 'UUID партии: ' + gameId;
+            setStatus('Твой ход (X)', false);
+            renderBoard();
+        }
+
+        function renderBoard() {
+            const boardEl = document.getElementById('board');
+            boardEl.innerHTML = '';
+
+            for (let i = 0; i < 3; i++) {
+                for (let j = 0; j < 3; j++) {
+                    const btn = document.createElement('button');
+                    btn.className = 'cell';
+
+                    if (grid[i][j] === 1) {
+                        btn.textContent = 'X';
+                        btn.classList.add('x');
+                    } else if (grid[i][j] === 2) {
+                        btn.textContent = 'O';
+                        btn.classList.add('o');
+                    }
+
+                    // Намеренно не блокируем клик по занятой клетке, чтобы можно было
+                    // протестировать ответ HTTP 400 от валидатора сервера!
+                    btn.onclick = () => makeMove(i, j);
+                    boardEl.appendChild(btn);
+                }
+            }
+        }
+
+        async function makeMove(row, col) {
+            if (isLocked) return;
+
+            // Копируем текущее поле и ставим крестик (1) в выбранную клетку
+            const nextGrid = grid.map(r => [...r]);
+            nextGrid[row][col] = 1;
+
+            try {
+                const response = await fetch(`${API_URL}/${gameId}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        id: gameId,
+                        board: { grid: nextGrid }
+                    })
+                });
+
+                const data = await response.json();
+
+                // Если сервер вернул ошибку (например, HTTP 400 при клике в занятую клетку)
+                if (!response.ok) {
+                    setStatus('Ошибка 400: ' + (data.message || 'Некорректный ход'), true);
+                    return;
+                }
+
+                grid = data.board.grid;
+                renderBoard();
+                checkGameEnd();
+            } catch (err) {
+                setStatus('Нет связи с сервером. Убедись, что npm run start:dev запущен!', true);
+            }
+        }
+
+        function checkGameEnd() {
+            const winner = getWinner(grid);
+            if (winner === 1) {
+                setStatus('Победа игрока (X)!', false);
+                isLocked = true;
+            } else if (winner === 2) {
+                setStatus('Победа компьютера (O)!', false);
+                isLocked = true;
+            } else if (isFull(grid)) {
+                setStatus('Ничья!', false);
+                isLocked = true;
+            } else {
+                setStatus('Твой ход (X)', false);
+            }
+        }
+
+        function getWinner(g) {
+            for (let i = 0; i < 3; i++) {
+                if (g[i][0] !== 0 && g[i][0] === g[i][1] && g[i][0] === g[i][2]) return g[i][0];
+                if (g[0][i] !== 0 && g[0][i] === g[1][i] && g[0][i] === g[2][i]) return g[0][i];
+            }
+            if (g[0][0] !== 0 && g[0][0] === g[1][1] && g[0][0] === g[2][2]) return g[0][0];
+            if (g[0][2] !== 0 && g[0][2] === g[1][1] && g[0][2] === g[2][0]) return g[0][2];
+            return 0;
+        }
+
+        function isFull(g) {
+            return g.every(row => row.every(cell => cell !== 0));
+        }
+
+        function setStatus(text, isError) {
+            const statusEl = document.getElementById('status');
+            statusEl.textContent = text;
+            statusEl.className = isError ? 'status error' : 'status';
+        }
+
+        startNewGame();
+    </script>
+</body>
+
+</html>
